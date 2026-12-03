@@ -10,7 +10,13 @@
 
 # Changelog
 
-## Unreleased
+## 1.0.40
+
+- `execute_streaming_query` fetches rows with `fetchmany(yield_size)` instead of
+  iterating the result. On Databricks every `fetchone` runs a full
+  Arrow-to-pandas conversion, so row-by-row iteration cost ~700us per row: a
+  937k-row query took 672s and timed out. Batched fetches bring it to 18s.
+  `yield_size` now sets the wire chunk size as well as the fetch size.
 
 - `/slack/claim` is accepted as a connector redirect target. A Slack install
   started without a Terno session carries `next=/slack/claim/?token=...`
@@ -30,6 +36,8 @@
   (`uvx --from terno-dbi dbi-mcp query`). The registry entry previously listed
   only the hosted endpoint, so there was no way to run it from the registry on
   your own machine.
+
+## 1.0.38
 
 - Partial OAuth grants are detected. Google, Meta and Instagram Login let the
   user untick single permissions; a connection missing one its connector needs

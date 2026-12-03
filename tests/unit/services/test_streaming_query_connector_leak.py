@@ -23,10 +23,18 @@ def _mock_connector_and_result(rows, columns):
     mock_connector.get_connection.return_value.__enter__ = Mock(return_value=mock_conn)
     mock_connector.get_connection.return_value.__exit__ = Mock(return_value=False)
 
+    remaining = list(rows)
+
+    def _fetchmany(size):
+        chunk = remaining[:size]
+        del remaining[:size]
+        return chunk
+
     mock_result = MagicMock()
     mock_result.keys.return_value = columns
     mock_result.__iter__ = Mock(return_value=iter(rows))
     mock_result.fetchall.return_value = rows
+    mock_result.fetchmany.side_effect = _fetchmany
     mock_conn.execute.return_value = mock_result
     return mock_connector
 

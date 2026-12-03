@@ -47,30 +47,37 @@ class TestJsonSafety:
         
         assert _make_json_safe(UnknownObj()) == "Unknown"
 
+def _mock_connector(rows, columns):
+    mock_connector = MagicMock()
+    mock_conn = MagicMock()
+    mock_connector.get_connection.return_value.__enter__ = Mock(return_value=mock_conn)
+
+    remaining = list(rows)
+
+    def _fetchmany(size):
+        chunk = remaining[:size]
+        del remaining[:size]
+        return chunk
+
+    mock_result = MagicMock()
+    mock_result.keys.return_value = columns
+    mock_result.fetchmany.side_effect = _fetchmany
+    mock_conn.execute.return_value = mock_result
+    return mock_connector
+
+
 class TestExecuteStreamingQuery:
     """Tests for the execute_streaming_query generator."""
 
     @patch('terno_dbi.services.query.ConnectorFactory')
     def test_streaming_success(self, mock_factory, datasource):
         """Test a successful stream with column header and data batches."""
-        mock_connector = MagicMock()
-        mock_factory.create_connector.return_value = mock_connector
-        
-        mock_conn = MagicMock()
-        mock_connector.get_connection.return_value.__enter__ = Mock(return_value=mock_conn)
-        
-        # Mock SQLAlchemy result
-        mock_result = MagicMock()
-        mock_result.keys.return_value = ['id', 'name']
-        # Mock iteration over result (2 rows)
-        mock_result.__iter__ = Mock(return_value=iter([
-            (1, 'Alice'),
-            (2, 'Bob')
-        ]))
-        mock_conn.execute.return_value = mock_result
+        mock_factory.create_connector.return_value = _mock_connector(
+            [(1, 'Alice'), (2, 'Bob')], ['id', 'name']
+        )
 
         # Run generator
-        generator = execute_streaming_query(datasource, "SELECT * FROM users", yield_size=1)
+        generator = execute_streaming_query(datasource, "SELECT * FROM users")
         chunks = list(generator)
 
         # 1. Column header
@@ -92,30 +99,18 @@ class TestExecuteStreamingQuery:
     @patch('terno_dbi.services.query.ConnectorFactory')
     def test_streaming_batching(self, mock_factory, datasource):
         """Test that rows are batched correctly before yielding."""
-        mock_connector = MagicMock()
-        mock_factory.create_connector.return_value = mock_connector
-        mock_conn = MagicMock()
-        mock_connector.get_connection.return_value.__enter__ = Mock(return_value=mock_conn)
-        
-        mock_result = MagicMock()
-        mock_result.keys.return_value = ['id']
-        # 5 rows
-        mock_result.__iter__ = Mock(return_value=iter([(i,) for i in range(5)]))
-        mock_conn.execute.return_value = mock_result
+        mock_factory.create_connector.return_value = _mock_connector(
+            [(i,) for i in range(5)], ['id']
+        )
 
-        # Case 1: yield_size=2. Should get batches of 2.
-        # Chunks: 0=header, 1=row0\nrow1, 2=row2\nrow3, 3=row4, 4=done
-        with patch('terno_dbi.services.query._json.dumps', side_effect=json.dumps):
-             # We need to mock the internal batching logic which is fixed at 1000 in code, 
-             # but we can test the 'if batch:' final yield and general flow.
-             generator = execute_streaming_query(datasource, "SELECT *", yield_size=1000)
-             chunks = list(generator)
-             
-             assert json.loads(chunks[0]) == {"columns": ["id"]}
-             # Since 5 < 1000, all rows are in one chunk (chunks[1])
-             rows_chunk = chunks[1].strip().split('\n')
-             assert len(rows_chunk) == 5
-             assert json.loads(chunks[2])["__done__"] is True
+        generator = execute_streaming_query(datasource, "SELECT *", yield_size=1000)
+        chunks = list(generator)
+
+        assert json.loads(chunks[0]) == {"columns": ["id"]}
+        # 5 < 1000, so all rows arrive in one chunk
+        rows_chunk = chunks[1].strip().split('\n')
+        assert len(rows_chunk) == 5
+        assert json.loads(chunks[2])["__done__"] is True
 
     @patch('terno_dbi.services.query.ConnectorFactory')
     def test_streaming_error(self, mock_factory, datasource):

@@ -482,21 +482,18 @@ def execute_streaming_query(datasource, native_sql, yield_size=1000):
             yield _json.dumps({"columns": columns}) + "\n"
 
             row_count = 0
-            batch = []
-            for row in result:
-                row_data = {
-                    col: _make_json_safe(row[i])
-                    for i, col in enumerate(columns)
-                }
-                batch.append(_json.dumps(row_data))
-                row_count += 1
-
-                # Yield in batches of 1000 to avoid massive HTTP chunking overhead
-                if len(batch) >= 1000:
-                    yield "\n".join(batch) + "\n"
-                    batch.clear()
-
-            if batch:
+            while True:
+                chunk = result.fetchmany(yield_size)
+                if not chunk:
+                    break
+                batch = [
+                    _json.dumps({
+                        col: _make_json_safe(row[i])
+                        for i, col in enumerate(columns)
+                    })
+                    for row in chunk
+                ]
+                row_count += len(batch)
                 yield "\n".join(batch) + "\n"
 
             yield _json.dumps({"__done__": True, "row_count": row_count}) + "\n"
