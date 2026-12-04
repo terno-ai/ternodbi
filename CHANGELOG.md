@@ -10,6 +10,29 @@
 
 # Changelog
 
+## 1.0.40.1
+
+- `/api/query/datasources/<id>/stream/` serves Apache Arrow IPC when the request
+  sends `Accept: application/vnd.terno.arrow-stream`.
+  `execute_streaming_query_framed` frames Arrow record batches behind a 5-byte
+  header (one type byte, 4-byte big-endian length) and carries errors and
+  `__done__` as control frames. A request without that `Accept` value still gets
+  NDJSON from `execute_streaming_query`, whose output is byte-for-byte
+  unchanged.
+
+- On Databricks the Arrow path calls `fetchmany_arrow` on the raw DBAPI cursor,
+  so results never pass through the connector's Arrow-to-pandas-to-namedtuple
+  conversion. NDJSON built one Python dict per row and repeated every column
+  name on every row: a 937k-row query held a 1 GB sandbox at its cgroup limit
+  with 21,754 reclaim events, which OOM-killed the kernel. The Arrow path peaks
+  at 217 MiB for the same row and column count. A cursor without
+  `fetchmany_arrow` falls back to NDJSON.
+
+- Arrow carries each column's source type, where NDJSON stringified it. A
+  `date32` column that arrived as `str` now arrives as `object` holding
+  `datetime.date`, and timestamps arrive as `datetime64`. Callers doing string
+  operations on a date column must change.
+
 ## 1.0.40
 
 - `execute_streaming_query` fetches rows with `fetchmany(yield_size)` instead of

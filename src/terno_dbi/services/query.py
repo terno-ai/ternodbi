@@ -5,6 +5,8 @@ import logging
 import base64
 import sqlalchemy
 import pandas as pd
+import pyarrow
+import pyarrow.ipc
 from django.http import HttpResponse
 from django.utils import timezone
 from typing import Optional, List, Dict, Any
@@ -456,11 +458,60 @@ def export_native_sql_streaming(datasource, native_sql):
     return response
 
 
+ARROW_STREAM_CONTENT_TYPE = "application/vnd.terno.arrow-stream"
+
+_FRAME_ARROW = 1
+_FRAME_CONTROL = 2
+_FRAME_NDJSON = 3
+
+
+def _frame(kind, payload):
+    return bytes((kind,)) + len(payload).to_bytes(4, "big") + payload
+
+
+def _control_frame(obj):
+    return _frame(_FRAME_CONTROL, _json.dumps(obj).encode("utf-8"))
+
+
+def _drain(sink):
+    data = sink.getvalue()
+    if data:
+        sink.seek(0)
+        sink.truncate(0)
+    return data
+
+
+def _ndjson_lines(con, native_sql, yield_size):
+    result = con.execute(
+        sqlalchemy.text(native_sql),
+        execution_options={
+            "yield_per": yield_size,
+            "stream_results": True
+        }
+    )
+    columns = list(result.keys())
+
+    yield _json.dumps({"columns": columns}) + "\n"
+
+    row_count = 0
+    while True:
+        chunk = result.fetchmany(yield_size)
+        if not chunk:
+            break
+        batch = [
+            _json.dumps({
+                col: _make_json_safe(row[i])
+                for i, col in enumerate(columns)
+            })
+            for row in chunk
+        ]
+        row_count += len(batch)
+        yield "\n".join(batch) + "\n"
+
+    yield _json.dumps({"__done__": True, "row_count": row_count}) + "\n"
+
+
 def execute_streaming_query(datasource, native_sql, yield_size=1000):
-    """
-    Execute a query using SQLAlchemy server-side cursors and yield
-    results as NDJSON (newline-delimited JSON) chunks.
-    """
     connector = None
     try:
         connector = ConnectorFactory.create_connector(
@@ -470,37 +521,75 @@ def execute_streaming_query(datasource, native_sql, yield_size=1000):
         )
 
         with connector.get_connection() as con:
-            result = con.execute(
-                sqlalchemy.text(native_sql),
-                execution_options={
-                    "yield_per": yield_size,
-                    "stream_results": True
-                }
-            )
-            columns = list(result.keys())
-
-            yield _json.dumps({"columns": columns}) + "\n"
-
-            row_count = 0
-            while True:
-                chunk = result.fetchmany(yield_size)
-                if not chunk:
-                    break
-                batch = [
-                    _json.dumps({
-                        col: _make_json_safe(row[i])
-                        for i, col in enumerate(columns)
-                    })
-                    for row in chunk
-                ]
-                row_count += len(batch)
-                yield "\n".join(batch) + "\n"
-
-            yield _json.dumps({"__done__": True, "row_count": row_count}) + "\n"
+            for line in _ndjson_lines(con, native_sql, yield_size):
+                yield line
 
     except Exception as e:
         logger.exception(f"Streaming query error: {e}")
         yield _json.dumps({"__error__": str(e)}) + "\n"
+    finally:
+        if connector is not None:
+            connector.close()
+
+
+def _arrow_cursor(con, native_sql):
+    cursor = con.connection.dbapi_connection.cursor()
+    if not hasattr(cursor, "fetchmany_arrow"):
+        cursor.close()
+        return None
+    cursor.execute(native_sql)
+    return cursor
+
+
+def _arrow_frames(cursor, yield_size):
+    sink = io.BytesIO()
+    table = cursor.fetchmany_arrow(yield_size)
+    schema = table.schema
+    writer = pyarrow.ipc.new_stream(sink, schema)
+    row_count = 0
+
+    while table.num_rows:
+        if table.schema != schema:
+            table = table.cast(schema)
+        for batch in table.to_batches():
+            writer.write_batch(batch)
+        row_count += table.num_rows
+        chunk = _drain(sink)
+        if chunk:
+            yield _frame(_FRAME_ARROW, chunk)
+        table = cursor.fetchmany_arrow(yield_size)
+
+    writer.close()
+    chunk = _drain(sink)
+    if chunk:
+        yield _frame(_FRAME_ARROW, chunk)
+    yield _control_frame({"__done__": True, "row_count": row_count})
+
+
+def execute_streaming_query_framed(datasource, native_sql, yield_size=1000):
+    connector = None
+    try:
+        connector = ConnectorFactory.create_connector(
+            datasource.type,
+            datasource.decrypted_connection_str,
+            credentials=datasource.decrypted_connection_json
+        )
+
+        with connector.get_connection() as con:
+            cursor = _arrow_cursor(con, native_sql)
+            if cursor is None:
+                for line in _ndjson_lines(con, native_sql, yield_size):
+                    yield _frame(_FRAME_NDJSON, line.encode("utf-8"))
+                return
+            try:
+                for frame in _arrow_frames(cursor, yield_size):
+                    yield frame
+            finally:
+                cursor.close()
+
+    except Exception as e:
+        logger.exception(f"Streaming query error: {e}")
+        yield _control_frame({"__error__": str(e)})
     finally:
         if connector is not None:
             connector.close()

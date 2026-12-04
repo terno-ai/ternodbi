@@ -15,6 +15,8 @@ from terno_dbi.services.query import (
     execute_paginated_query,
     export_native_sql_result,
     execute_streaming_query,
+    execute_streaming_query_framed,
+    ARROW_STREAM_CONTENT_TYPE,
 )
 from terno_dbi.services.shield import prepare_mdb, generate_native_sql
 from terno_dbi.services.access import get_admin_config_object
@@ -601,6 +603,11 @@ def stream_query(request, datasource_identifier=None):
         logger.debug("Stream SQL: %s", native_sql)
 
         from django.http import StreamingHttpResponse
+        if ARROW_STREAM_CONTENT_TYPE in request.headers.get("Accept", ""):
+            return StreamingHttpResponse(
+                execute_streaming_query_framed(ds, native_sql),
+                content_type=ARROW_STREAM_CONTENT_TYPE
+            )
         response = StreamingHttpResponse(
             execute_streaming_query(ds, native_sql),
             content_type='application/x-ndjson'
