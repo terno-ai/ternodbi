@@ -28,8 +28,9 @@ from terno_dbi.mcp.tool_meta import (
 # 18 query + 14 admin, each plus the shared `terno_guide`. The query count
 # includes the connector tools, which only the preview endpoint lists — these
 # tests assert that full surface, so the fixture below selects it.
-EXPECTED_QUERY_TOOLS = 19
-EXPECTED_ADMIN_TOOLS = 15
+# Preview surface: memory_tree/open_memory_node and the four node writes included.
+EXPECTED_QUERY_TOOLS = 21
+EXPECTED_ADMIN_TOOLS = 19
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -156,7 +157,7 @@ def test_destructive_tools_are_flagged(admin_tools):
     destructive = {
         t.name for t in admin_tools if t.annotations.destructiveHint is True
     }
-    assert destructive == {"delete_datasource", "delete_memory"}
+    assert destructive == {"delete_datasource", "delete_memory", "delete_memory_node"}
 
 
 def test_read_only_tools_are_never_destructive():

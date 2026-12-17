@@ -10,6 +10,7 @@ from mcp.server.stdio import stdio_server
 from mcp.types import Tool, TextContent
 from terno_dbi.mcp.context import client, describe_backend
 from terno_dbi.mcp.instructions import ADMIN_INSTRUCTIONS
+from terno_dbi.mcp.profiles import current_profile
 from terno_dbi.mcp.surface import GUIDE_TOOL, handle_guide, register_surface
 from terno_dbi.mcp.tool_meta import (
     apply_tool_meta,
@@ -30,12 +31,91 @@ server = Server(
 register_surface(server)
 
 
+_PATH_ARG = {
+    "type": "string",
+    "description": "Node to put it in: '' (datasource root), a domain like 'sales', or "
+                   "a sub-domain like 'sales/secondary'. The node must exist. Omit to keep the current one",
+}
+_KIND_ARG = {
+    "type": "string",
+    "enum": ["rule", "metric", "fact", "procedure", "example", "preference", "reference"],
+    "description": "rule = applies to every question under its node; every other kind "
+                   "applies only to itself (default: fact)",
+}
+
+
+def _node_tools() -> List[Tool]:
+    ds = {"type": "integer", "description": "The datasource whose tree this is. Omit for the global tree"}
+    path = {"type": "string", "description": "Node path: a domain like 'sales' or a sub-domain like 'sales/secondary'"}
+    return [
+        Tool(
+            name="create_memory_node",
+            description=(
+                "Create a domain ('sales') or sub-domain ('sales/secondary') in a "
+                "datasource's memory tree. Org-shared, admin only. Create one only when "
+                "at least 2 memories will live in it."
+            ),
+            inputSchema={"type": "object", "properties": {
+                "path": path,
+                "description": {"type": "string", "description": "One line: what this node covers"},
+                "summary": {"type": "string", "description": "What it covers, which tables to start from, when to open it. Never list its memories"},
+                "datasource_id": ds,
+            }, "required": ["path", "description"]},
+        ),
+        Tool(
+            name="edit_memory_node",
+            description=(
+                "Change a node's description and/or summary. path='' is the datasource "
+                "overview. Pass the node_hash from open_memory_node as expected_hash."
+            ),
+            inputSchema={"type": "object", "properties": {
+                "path": {"type": "string", "description": "'' for the datasource overview, or a node path"},
+                "description": {"type": "string"},
+                "summary": {"type": "string"},
+                "expected_hash": {"type": "string", "description": "node_hash from open_memory_node"},
+                "datasource_id": ds,
+            }, "required": ["path"]},
+        ),
+        Tool(
+            name="move_memory_node",
+            description="Move and/or rename a node. Its memories and sub-nodes move with it.",
+            inputSchema={"type": "object", "properties": {
+                "path": path,
+                "new_parent_path": {"type": "string", "description": "'' to make it a domain, or a domain to make it a sub-domain"},
+                "new_slug": {"type": "string", "description": "Optional new name for the node"},
+                "datasource_id": ds,
+            }, "required": ["path", "new_parent_path"]},
+        ),
+        Tool(
+            name="delete_memory_node",
+            description="Delete an empty node. Move or delete its memories and sub-nodes first.",
+            inputSchema={"type": "object", "properties": {"path": path, "datasource_id": ds},
+                         "required": ["path"]},
+        ),
+    ]
+
+
+def _with_memory_hierarchy(tools: List[Tool]) -> List[Tool]:
+    for tool in tools:
+        if tool.name in ("save_memory", "edit_memory"):
+            tool.inputSchema["properties"].update({"path": _PATH_ARG, "kind": _KIND_ARG})
+        if tool.name == "edit_memory":
+            tool.inputSchema["required"] = ["name", "expected_hash"]
+            tool.description += " To only move it or change its kind, omit old_string and new_string."
+    return tools + _node_tools()
+
+
 def own_tools() -> List[Tool]:
     """This server's own tools, without the shared surface.
 
     Separate from `list_tools` so the merged hosted server can compose both
     registries rather than carrying a third copy of these definitions.
     """
+    tools = _all_own_tools()
+    return _with_memory_hierarchy(tools) if current_profile().memory_hierarchy else tools
+
+
+def _all_own_tools() -> List[Tool]:
     return [
         Tool(
             name="update_org_prompt",
@@ -343,11 +423,26 @@ async def call_tool(name: str, arguments: Dict[str, Any]):
     return await dispatch_in_worker(_dispatch, name, arguments)
 
 
+_NODE_WRITES = {
+    "create_memory_node": lambda c: c.create_memory_node,
+    "edit_memory_node": lambda c: c.edit_memory_node,
+    "move_memory_node": lambda c: c.move_memory_node,
+    "delete_memory_node": lambda c: c.delete_memory_node,
+}
+
+
+def _hierarchy_arguments(arguments: Dict[str, Any]) -> Dict[str, Any]:
+    if not current_profile().memory_hierarchy:
+        return {}
+    return {k: arguments[k] for k in ("path", "kind") if arguments.get(k) is not None}
+
+
 def _dispatch(name: str, arguments: Dict[str, Any]):
     logger.info("Admin tool called: %s", name)
     logger.debug("Tool arguments: %s", arguments)
     try:
         result = None
+        hierarchy = _hierarchy_arguments(arguments)
 
         if name == "terno_guide":
             result = handle_guide(arguments)
@@ -421,22 +516,31 @@ def _dispatch(name: str, arguments: Dict[str, Any]):
                 name=arguments["name"],
                 description=arguments["description"],
                 content=arguments["content"],
-                memory_type=arguments.get("memory_type", "project"),
+                memory_type=arguments.get("memory_type") or (
+                    None if hierarchy.get("kind") else "project"),
                 store=arguments.get("store", "user"),
                 datasource_id=arguments.get("datasource_id"),
                 expected_hash=arguments.get("expected_hash"),
+                **hierarchy,
             )
 
         elif name == "edit_memory":
+            if not hierarchy:
+                arguments["old_string"], arguments["new_string"]  # required on stable
             result = client.edit_memory(
                 name=arguments["name"],
-                old_string=arguments["old_string"],
-                new_string=arguments["new_string"],
+                old_string=arguments.get("old_string"),
+                new_string=arguments.get("new_string"),
                 expected_hash=arguments["expected_hash"],
                 store=arguments.get("store", "user"),
                 replace_all=arguments.get("replace_all", False),
                 datasource_id=arguments.get("datasource_id"),
+                **hierarchy,
             )
+
+        elif name in _NODE_WRITES and current_profile().memory_hierarchy:
+            args = {k: v for k, v in arguments.items() if k != "datasource_id"}
+            result = _NODE_WRITES[name](client)(datasource_id=arguments.get("datasource_id"), **args)
 
         elif name == "delete_memory":
             result = client.delete_memory(

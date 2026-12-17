@@ -125,13 +125,16 @@ class TestMemoryViews:
         assert data['count'] == 1
         assert data['matches'][0]['name'] == 'match-mem'
 
+    @patch('terno_dbi.core.query_service.views.memory_service.open_node', return_value=("", None))
     @patch('terno_dbi.core.query_service.views.memory_service.write_memory')
-    def test_save_memory_success(self, mock_write, request_factory, setup_test_data):
+    def test_save_memory_success(self, mock_write, _open, request_factory, setup_test_data):
         mock_mem = MagicMock()
         mock_mem.name = "new-mem"
         mock_mem.store = "user"
         mock_mem.data_source_id = None
         mock_mem.content_hash = "hash123"
+        mock_mem.node = None
+        mock_mem.kind = "fact"
         mock_write.return_value = (mock_mem, "create")
         
         payload = {"name": "new-mem", "content": "c", "store": "user"}
@@ -154,14 +157,17 @@ class TestMemoryViews:
         response = memory_views.save_memory(request)
         assert response.status_code == 403
 
+    @patch('terno_dbi.core.query_service.views.memory_service.open_node', return_value=("", None))
     @patch('terno_dbi.core.query_service.views.memory_service.write_memory')
-    def test_save_memory_admin_org(self, mock_write, request_factory, setup_test_data):
+    def test_save_memory_admin_org(self, mock_write, _open, request_factory, setup_test_data):
         # Admin token can save org store
         mock_mem = MagicMock()
         mock_mem.name = "new-mem"
         mock_mem.store = "org"
         mock_mem.data_source_id = None
         mock_mem.content_hash = "hash123"
+        mock_mem.node = None
+        mock_mem.kind = "fact"
         mock_write.return_value = (mock_mem, "create")
         
         payload = {"name": "new-mem", "content": "c", "store": "org"}
@@ -171,11 +177,16 @@ class TestMemoryViews:
         response = memory_views.save_memory(request)
         assert response.status_code == 200
 
+    @patch('terno_dbi.core.query_service.views.memory_service.open_node', return_value=("", None))
     @patch('terno_dbi.core.query_service.views.memory_service.edit_memory')
-    def test_edit_memory_success(self, mock_edit, request_factory, setup_test_data):
+    def test_edit_memory_success(self, mock_edit, _open, request_factory, setup_test_data):
         mock_mem = MagicMock()
         mock_mem.name = "edit-mem"
         mock_mem.content_hash = "hash123"
+        mock_mem.store = "user"
+        mock_mem.data_source_id = None
+        mock_mem.node = None
+        mock_mem.kind = "fact"
         mock_edit.return_value = mock_mem
         
         payload = {"old_string": "old", "new_string": "new", "expected_hash": "hash0", "store": "user"}

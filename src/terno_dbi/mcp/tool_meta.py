@@ -405,6 +405,45 @@ TOOL_META: Dict[str, Dict[str, Any]] = {
         "hints": dict(readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False),
         "output": _WRITE_RESULT,
     },
+    "memory_tree": {
+        "title": "Show the memory tree",
+        "hints": dict(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
+        "output": _out(
+            "The memory tree as text: one line per node and per memory, no bodies.",
+            tree={"type": "string"},
+        ),
+    },
+    "open_memory_node": {
+        "title": "Open a memory node",
+        "hints": dict(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
+        "output": _out(
+            "One node as text: its summary, every rule that applies there in full, "
+            "and one line per memory and sub-node.",
+            node={"type": "string"},
+            node_hash={"type": ["string", "null"],
+                       "description": "Pass back as `expected_hash` to edit_memory_node."},
+        ),
+    },
+    "create_memory_node": {
+        "title": "Create a memory node",
+        "hints": dict(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False),
+        "output": _WRITE_RESULT,
+    },
+    "edit_memory_node": {
+        "title": "Edit a memory node",
+        "hints": dict(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False),
+        "output": _WRITE_RESULT,
+    },
+    "move_memory_node": {
+        "title": "Move a memory node",
+        "hints": dict(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False),
+        "output": _WRITE_RESULT,
+    },
+    "delete_memory_node": {
+        "title": "Delete an empty memory node",
+        "hints": dict(readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False),
+        "output": _WRITE_RESULT,
+    },
     "update_org_prompt": {
         "title": "Replace the organisation prompt",
         "hints": dict(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False),

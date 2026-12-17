@@ -61,6 +61,9 @@ def test_save_memory_success(mock_mem, rf, data):
     mem = MagicMock(name="m", store="user", data_source_id=None, content_hash="h")
     mem.name = "fact-1"
     mock_mem.write_memory.return_value = (mem, "created")
+    mem.kind = "fact"
+    mock_mem.node_path.return_value = ""
+    mock_mem.open_node.return_value = ("", None)
     resp = qv.save_memory(_post(rf, {"name": "fact-1", "content": "hi"}, data))
     assert resp.status_code == 200
     body = json.loads(resp.content)
@@ -114,6 +117,10 @@ def test_edit_memory_success(mock_mem, rf, data):
     mem = MagicMock(content_hash="h2")
     mem.name = "fact-1"
     mock_mem.edit_memory.return_value = mem
+    mem.store, mem.data_source_id = "user", None
+    mem.kind = "fact"
+    mock_mem.node_path.return_value = ""
+    mock_mem.open_node.return_value = ("", None)
     resp = qv.edit_memory(
         _post(rf, {"old_string": "a", "new_string": "b"}, data), "fact-1")
     assert resp.status_code == 200

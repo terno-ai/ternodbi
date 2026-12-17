@@ -544,15 +544,38 @@ class ScopedDataSourceFilter(admin.SimpleListFilter):
         return queryset
 
 
+@admin.register(models.MemoryNode)
+class MemoryNodeAdmin(OrganisationFilterMixin, reversion.admin.VersionAdmin):
+    list_display = ('__str__', 'description', 'data_source', 'updated_at')
+    list_filter = (ScopedDataSourceFilter,)
+    search_fields = ('slug', 'description', 'summary')
+    organisation_related_field_names = ['organisation']
+    exclude = ['organisation']
+    # The tree's shape is validated by the memory service; edit text only here.
+    readonly_fields = ('data_source', 'parent', 'slug', 'created_by')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        if not super().has_change_permission(request, obj):
+            return False
+        return request.user.is_superuser or _can_write_org_memory(request.user)
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
 @admin.register(models.Memory)
 class MemoryAdmin(OrganisationFilterMixin, reversion.admin.VersionAdmin):
-    list_display = ('name', 'description', 'memory_type', 'store',
+    list_display = ('name', 'description', 'kind', 'node', 'store',
                     'data_source', 'created_by', 'updated_at')
-    list_filter = ('memory_type', 'store', ScopedDataSourceFilter)
+    list_filter = ('kind', 'store', ScopedDataSourceFilter)
     search_fields = ('name', 'description', 'content')
     organisation_related_field_names = ['organisation']
     exclude = ['organisation']
-    readonly_fields = ('created_by',)
+    # Placement is validated by the memory service, which this form bypasses.
+    readonly_fields = ('created_by', 'node')
     actions = ['export_selected_memories']
     change_list_template = 'admin/core/memory/change_list.html'
 
@@ -623,12 +646,13 @@ class MemoryAdmin(OrganisationFilterMixin, reversion.admin.VersionAdmin):
 
     @admin.action(description="Export selected memories to JSON")
     def export_selected_memories(self, request, queryset):
-        rows = [
-            memory_service.export_row(mem)
-            for mem in queryset.select_related('organisation', 'created_by', 'data_source')
-        ]
+        memories = list(queryset.select_related(
+            'organisation', 'created_by', 'data_source', 'node'))
+        rows = [memory_service.export_row(mem) for mem in memories]
+        nodes = [memory_service.export_node_row(n)
+                 for n in memory_service.nodes_for_export(memories)]
         payload = json.dumps(
-            {"version": 1, "count": len(rows), "memories": rows},
+            {"version": 2, "count": len(rows), "nodes": nodes, "memories": rows},
             indent=2, ensure_ascii=False,
         )
         response = HttpResponse(payload, content_type='application/json')
@@ -659,10 +683,12 @@ class MemoryAdmin(OrganisationFilterMixin, reversion.admin.VersionAdmin):
                     messages.error(request, "Uploaded file is not valid JSON.")
                     return redirect('.')
 
+                node_rows = []
                 if isinstance(payload, list):
                     rows = payload
                 elif isinstance(payload, dict):
                     rows = payload.get('memories', [])
+                    node_rows = payload.get('nodes') or []
                 else:
                     messages.error(
                         request,
@@ -699,6 +725,18 @@ class MemoryAdmin(OrganisationFilterMixin, reversion.admin.VersionAdmin):
 
                 counts = {"created": 0, "skipped": 0, "error": 0}
                 notes = []
+                # Nodes first, parents before children, so memories find them.
+                for row in sorted(node_rows, key=lambda r: (r.get('path') or '').count('/')):
+                    action, detail = memory_service.import_node_row(
+                        row, target_organisation_id=target_org.id,
+                        importing_user_id=request.user.id,
+                        can_write_org_memory=_can_write_org_memory(request.user),
+                        force_datasource_id=force_datasource,
+                    )
+                    if action == "error" or (detail and action != "skipped"):
+                        notes.append(f"node {row.get('path') or '(root)'}: {detail}")
+                # Old domain rows (kind='domain') are nodes too.
+                rows = sorted(rows, key=lambda r: r.get('kind') != 'domain')
                 for row in rows:
                     action, detail = memory_service.import_row(
                         row, target_organisation_id=target_org.id,

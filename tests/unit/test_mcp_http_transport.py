@@ -44,7 +44,7 @@ def test_merged_server_carries_both_registries():
     assert "execute_query" in names          # query registry
     assert "add_datasource" in names         # admin registry
     assert "terno_guide" in names            # shared surface
-    assert len(names) == 34   # 18 query + 14 admin + terno_guide + connect_datasource
+    assert len(names) == 40   # 20 query + 18 admin + terno_guide + connect_datasource
 
 
 def test_merged_instructions_fit_the_cap():

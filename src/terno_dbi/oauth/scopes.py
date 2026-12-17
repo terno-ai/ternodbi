@@ -54,6 +54,8 @@ TOOL_SCOPES: Dict[str, Optional[str]] = {
     "list_memories": QUERY_READ,
     "get_memory": QUERY_READ,
     "grep_memory": QUERY_READ,
+    "memory_tree": QUERY_READ,
+    "open_memory_node": QUERY_READ,
     "get_org_prompt": QUERY_READ,
     "grep_org_prompt": QUERY_READ,
     "execute_query": QUERY_EXECUTE,
@@ -80,6 +82,10 @@ TOOL_SCOPES: Dict[str, Optional[str]] = {
     "save_memory": ADMIN_WRITE,
     "edit_memory": ADMIN_WRITE,
     "delete_memory": ADMIN_WRITE,
+    "create_memory_node": ADMIN_WRITE,
+    "edit_memory_node": ADMIN_WRITE,
+    "move_memory_node": ADMIN_WRITE,
+    "delete_memory_node": ADMIN_WRITE,
 }
 
 

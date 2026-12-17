@@ -55,9 +55,15 @@ def _connectors_exposed() -> bool:
     return current_profile().connectors
 
 
+_MEMORY_TREE_TOOL_NAMES = frozenset({"memory_tree", "open_memory_node"})
+
+
 def _gated_off_tool_names() -> frozenset:
     """Tool names this endpoint does not expose."""
-    return frozenset() if _connectors_exposed() else _PREVIEW_ONLY_TOOL_NAMES
+    gated = frozenset() if _connectors_exposed() else _PREVIEW_ONLY_TOOL_NAMES
+    if not current_profile().memory_hierarchy:
+        gated |= _MEMORY_TREE_TOOL_NAMES
+    return gated
 
 
 def own_tools() -> List[Tool]:
@@ -318,6 +324,47 @@ Returns columns and data rows. Use max_rows to limit the number of rows returned
                     }
                 },
                 "required": ["pattern"]
+            }
+        ),
+        Tool(
+            name="memory_tree",
+            description=(
+                "The memory tree: each datasource's overview, its domains and "
+                "sub-domains, and one line per memory as `[kind] name — description`. "
+                "No bodies. Open the node a question is about with open_memory_node."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "datasource_id": {
+                        "type": "integer",
+                        "description": "Optional: only global + this datasource. Omit for every datasource"
+                    }
+                },
+                "required": []
+            }
+        ),
+        Tool(
+            name="open_memory_node",
+            description=(
+                "Open one node of a datasource's memory tree before querying that "
+                "subject. Returns the node's summary, the FULL text of every rule that "
+                "applies there (global, datasource root, and each parent node), and one "
+                "line per memory and sub-node in it. Apply every rule it returns."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "'' for the datasource root, a domain like 'sales', or a sub-domain like 'sales/secondary'"
+                    },
+                    "datasource_id": {
+                        "type": "integer",
+                        "description": "The datasource whose tree to open. Omit for the global tree"
+                    }
+                },
+                "required": ["path"]
             }
         ),
         Tool(
@@ -590,6 +637,13 @@ def _dispatch(name: str, arguments: Dict[str, Any]):
 
         elif name == "list_memories":
             result = client.list_memories(datasource_id=arguments.get("datasource_id"))
+
+        elif name == "memory_tree":
+            result = {"tree": client.memory_tree(datasource_id=arguments.get("datasource_id"))}
+
+        elif name == "open_memory_node":
+            result = client.open_memory_node(
+                arguments.get("path", ""), datasource_id=arguments.get("datasource_id"))
 
         elif name == "get_memory":
             mem_name = arguments["name"]

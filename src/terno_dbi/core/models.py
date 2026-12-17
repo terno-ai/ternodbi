@@ -827,6 +827,65 @@ class PromptExample(models.Model):
 
 
 @reversion.register()
+class MemoryNode(models.Model):
+    organisation = models.ForeignKey(
+        CoreOrganisation, on_delete=models.CASCADE, related_name='memory_nodes')
+    data_source = models.ForeignKey(
+        DataSource, on_delete=models.CASCADE, null=True, blank=True,
+        related_name='memory_nodes',
+        help_text="NULL = the organisation-wide (global) tree.")
+    parent = models.ForeignKey(
+        'self', on_delete=models.PROTECT, null=True, blank=True, related_name='children')
+    slug = models.SlugField(
+        max_length=60, blank=True,
+        help_text="kebab-case, unique among siblings; blank only for the root.")
+    description = models.CharField(
+        max_length=255, blank=True, help_text="One-line hook shown in the tree.")
+    summary = models.TextField(
+        blank=True,
+        help_text="What this covers, where to start, when to open it. Never lists its memories.")
+    created_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name='memory_nodes')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "terno_memory_node"
+        verbose_name = "Memory node"
+        verbose_name_plural = "Memory nodes"
+        constraints = [
+            # NULLs are distinct in a unique index, so top level needs its own.
+            models.UniqueConstraint(
+                fields=['organisation', 'data_source', 'parent', 'slug'],
+                condition=Q(parent__isnull=False),
+                name='uniq_memory_node_child_slug'),
+            models.UniqueConstraint(
+                fields=['organisation', 'data_source', 'slug'],
+                condition=Q(parent__isnull=True),
+                name='uniq_memory_node_top_slug'),
+        ]
+
+    @property
+    def path(self):
+        parts, node = [], self
+        while node is not None:
+            if node.slug:
+                parts.append(node.slug)
+            node = node.parent
+        return "/".join(reversed(parts))
+
+    @property
+    def content_hash(self):
+        """SHA-256 of description + summary — the read-before-write token."""
+        text = f"{self.description}\n{self.summary}"
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    def __str__(self):
+        scope = f"datasource:{self.data_source_id}" if self.data_source_id else "global"
+        return f"[{scope}] {self.path or '(root)'}"
+
+
+@reversion.register()
 class Memory(models.Model):
     """
     Two independent axes:
@@ -848,6 +907,15 @@ class Memory(models.Model):
         USER = 'user', _('User')
         FEEDBACK = 'feedback', _('Feedback')
         PROJECT = 'project', _('Project')
+        REFERENCE = 'reference', _('Reference')
+
+    class Kind(models.TextChoices):
+        RULE = 'rule', _('Rule (applies to everything under its node)')
+        METRIC = 'metric', _('Metric')
+        FACT = 'fact', _('Fact')
+        PROCEDURE = 'procedure', _('Procedure')
+        EXAMPLE = 'example', _('Example')
+        PREFERENCE = 'preference', _('Preference')
         REFERENCE = 'reference', _('Reference')
 
     organisation = models.ForeignKey(
@@ -881,6 +949,15 @@ class Memory(models.Model):
     memory_type = models.CharField(
         max_length=20, choices=MemoryType.choices,
         default=MemoryType.PROJECT
+    )
+    node = models.ForeignKey(
+        MemoryNode, on_delete=models.PROTECT, null=True, blank=True,
+        related_name='memories',
+        help_text="Folder this memory sits in. Blank = the root of its datasource (or global)."
+    )
+    kind = models.CharField(
+        max_length=20, choices=Kind.choices, default=Kind.FACT,
+        help_text="rule = applies to everything under its node; others apply only to themselves."
     )
     content = models.TextField(
         help_text="The full fact body (plus Why/How-to-apply for feedback/project)."

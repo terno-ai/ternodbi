@@ -41,6 +41,7 @@ class Profile:
     # API-source tools, list_connectors, connector write tools, and the schemas
     # and scope that came with them.
     connectors: bool
+    memory_hierarchy: bool = False
 
     @property
     def hidden_scopes(self) -> FrozenSet[str]:
@@ -55,7 +56,7 @@ class Profile:
 
 
 STABLE = Profile(name="stable", path="/mcp", connectors=False)
-PREVIEW = Profile(name="preview", path="/mcp/preview", connectors=True)
+PREVIEW = Profile(name="preview", path="/mcp/preview", connectors=True, memory_hierarchy=True)
 PROFILES = {p.name: p for p in (STABLE, PREVIEW)}
 
 # Default for stdio and anything outside a request: the stable surface.

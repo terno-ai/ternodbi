@@ -10,6 +10,25 @@
 
 # Changelog
 
+## Unreleased
+
+- Memories live in a tree per datasource (plus one global tree): the root
+  holds an overview, then domains (`sales`) and sub-domains
+  (`sales/secondary`). New `MemoryNode` model; `Memory` gains `node` (NULL =
+  root) and `kind` (`rule | metric | fact | procedure | example | preference |
+  reference`). A `rule` applies to everything under its node; every other kind
+  applies only to itself. Existing memories stay at their root, with `kind`
+  set from `memory_type`.
+- New REST endpoints under `/api/query/memory/`: `tree/`, `node/` (one node
+  with every rule that applies there in full), and `node/create|edit|move|delete/`
+  (org-write only). `save` and `edit` take `path` and `kind`; `edit` can move
+  or re-kind a memory without `old_string`. Write responses include the node.
+- On `/mcp/preview` only: `memory_tree`, `open_memory_node` and the four node
+  write tools, plus `path`/`kind` on `save_memory`/`edit_memory`. `/mcp` is
+  unchanged.
+- Memory export includes the nodes; import creates them first and converts
+  the earlier `domain_path`/`kind='domain'` format.
+
 ## 1.0.40.1
 
 - `/api/query/datasources/<id>/stream/` serves Apache Arrow IPC when the request

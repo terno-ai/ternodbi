@@ -813,7 +813,7 @@ def _memory_error_response(exc):
     """Map a memory service exception to a JSON error + status code."""
     from terno_dbi.services.memory import (
         MemoryNotFound, MemoryConflict, MemoryNotUnique, MemoryNoMatch,
-        MemoryPermission,
+        MemoryPermission, MemoryInvalid,
     )
     if isinstance(exc, MemoryNotFound):
         return JsonResponse({"status": "error", "error": str(exc)}, status=404)
@@ -821,7 +821,7 @@ def _memory_error_response(exc):
         return JsonResponse({"status": "error", "error": str(exc)}, status=409)
     if isinstance(exc, MemoryPermission):
         return JsonResponse({"status": "error", "error": str(exc)}, status=403)
-    if isinstance(exc, (MemoryNotUnique, MemoryNoMatch)):
+    if isinstance(exc, (MemoryNotUnique, MemoryNoMatch, MemoryInvalid)):
         return JsonResponse({"status": "error", "error": str(exc)}, status=400)
     logger.exception("Memory operation failed")
     return JsonResponse({"status": "error", "error": str(exc)}, status=500)
@@ -970,6 +970,114 @@ def grep_memory(request):
 #     })
 
 
+def _written_memory(mem):
+    return {"name": mem.name, "store": mem.store, "datasource_id": mem.data_source_id,
+            "path": memory_service.node_path(mem.node), "kind": mem.kind,
+            "content_hash": mem.content_hash}
+
+
+def _node_after_write(org_id, user_id, mem):
+    text, _ = memory_service.open_node(
+        org_id, user_id, mem.data_source_id, memory_service.node_path(mem.node))
+    return text
+
+
+def _optional_int(value):
+    return int(value) if value not in (None, "") else None
+
+
+def _json_body(request):
+    try:
+        return json.loads(request.body or b"{}"), None
+    except json.JSONDecodeError:
+        return None, JsonResponse({"status": "error", "error": "Invalid JSON"}, status=400)
+
+
+@require_service_auth()
+@require_http_methods(["GET"])
+def memory_tree(request):
+    org_id = _memory_org_id(request)
+    if not org_id:
+        return JsonResponse({"status": "error", "error": "org_id is required"}, status=400)
+    ds_id = _optional_int(request.GET.get("datasource_id"))
+    tree = memory_service.render_tree(
+        org_id, _memory_user_id(request), data_source_id=ds_id, all_scopes=ds_id is None)
+    return JsonResponse({"status": "success", "tree": tree})
+
+
+@require_service_auth()
+@require_http_methods(["GET"])
+def open_memory_node(request):
+    org_id = _memory_org_id(request)
+    if not org_id:
+        return JsonResponse({"status": "error", "error": "org_id is required"}, status=400)
+    try:
+        text, node_hash = memory_service.open_node(
+            org_id, _memory_user_id(request),
+            _optional_int(request.GET.get("datasource_id")), request.GET.get("path", ""))
+    except Exception as e:
+        return _memory_error_response(e)
+    return JsonResponse({"status": "success", "node": text, "node_hash": node_hash})
+
+
+def _node_write(request, op):
+    body, err = _json_body(request)
+    if err:
+        return err
+    org_id = _memory_org_id(request)
+    if not org_id:
+        return JsonResponse({"status": "error", "error": "org_id is required"}, status=400)
+    user_id = _memory_user_id(request)
+    perm_err = _check_write_perms(request, "org", user_id)
+    if perm_err:
+        return perm_err
+    ds_id = _optional_int(body.get("datasource_id"))
+    try:
+        node = op(org_id, ds_id, user_id, body)
+    except Exception as e:
+        return _memory_error_response(e)
+    resp = {"status": "success"}
+    if node is not None:
+        text, node_hash = memory_service.open_node(org_id, user_id, ds_id, node.path)
+        resp.update({"path": node.path, "node": text, "node_hash": node_hash})
+    return JsonResponse(resp)
+
+
+@csrf_exempt
+@require_service_auth()
+@require_http_methods(["POST"])
+def create_memory_node(request):
+    return _node_write(request, lambda org, ds, user, b: memory_service.create_node(
+        org, ds, b.get("path"), b.get("description", ""), b.get("summary", ""), user))
+
+
+@csrf_exempt
+@require_service_auth()
+@require_http_methods(["POST"])
+def edit_memory_node(request):
+    return _node_write(request, lambda org, ds, user, b: memory_service.edit_node(
+        org, ds, b.get("path", ""), user, description=b.get("description"),
+        summary=b.get("summary"), expected_hash=b.get("expected_hash")))
+
+
+@csrf_exempt
+@require_service_auth()
+@require_http_methods(["POST"])
+def move_memory_node(request):
+    return _node_write(request, lambda org, ds, user, b: memory_service.move_node(
+        org, ds, b.get("path"), b.get("new_parent_path", ""), user,
+        new_slug=b.get("new_slug")))
+
+
+@csrf_exempt
+@require_service_auth()
+@require_http_methods(["POST"])
+def delete_memory_node(request):
+    def op(org, ds, user, b):
+        memory_service.delete_node(org, ds, b.get("path"), user)
+    return _node_write(request, op)
+
+
 @csrf_exempt
 @require_service_auth()
 @require_http_methods(["POST"])
@@ -1002,12 +1110,14 @@ def save_memory(request):
             organisation_id=org_id,
             name=name,
             description=body.get("description", ""),
-            memory_type=body.get("memory_type", "project"),
+            memory_type=body.get("memory_type"),
             content=body.get("content", ""),
             store=store,
             created_by_id=user_id,
             data_source_id=body.get("datasource_id"),
             expected_hash=body.get("expected_hash"),
+            path=body.get("path"),
+            kind=body.get("kind"),
         )
     except Exception as e:
         return _memory_error_response(e)
@@ -1015,9 +1125,8 @@ def save_memory(request):
     return JsonResponse({
         "status": "success",
         "action": action,
-        "memory": {"name": mem.name, "store": mem.store,
-                   "datasource_id": mem.data_source_id,
-                   "content_hash": mem.content_hash},
+        "memory": _written_memory(mem),
+        "node": _node_after_write(org_id, user_id, mem),
     })
 
 
@@ -1035,11 +1144,12 @@ def edit_memory(request, name):
     if not org_id:
         return JsonResponse({"status": "error", "error": "org_id is required"}, status=400)
 
-    old_string = body.get("old_string")
+    old_string = body.get("old_string") or None
     new_string = body.get("new_string")
-    if not old_string:
+    moving = body.get("path") is not None or body.get("kind") is not None
+    if old_string is None and not moving:
         return JsonResponse({"status": "error", "error": "old_string is required"}, status=400)
-    if new_string is None:
+    if old_string is not None and new_string is None:
         return JsonResponse({"status": "error", "error": "new_string is required"}, status=400)
 
     store = _memory_store(body)
@@ -1059,13 +1169,16 @@ def edit_memory(request, name):
             expected_hash=body.get("expected_hash"),
             replace_all=bool(body.get("replace_all", False)),
             data_source_id=body.get("datasource_id"),
+            path=body.get("path"),
+            kind=body.get("kind"),
         )
     except Exception as e:
         return _memory_error_response(e)
 
     return JsonResponse({
         "status": "success",
-        "memory": {"name": mem.name, "content_hash": mem.content_hash},
+        "memory": _written_memory(mem),
+        "node": _node_after_write(org_id, user_id, mem),
     })
 
 

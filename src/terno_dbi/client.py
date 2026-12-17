@@ -417,19 +417,22 @@ class TernoDBIClient:
         name: str,
         description: str,
         content: str,
-        memory_type: str = "project",
+        memory_type: Optional[str] = None,
         store: str = "user",
         datasource_id: Optional[int] = None,
         expected_hash: Optional[str] = None,
+        path: Optional[str] = None,
+        kind: Optional[str] = None,
     ) -> Dict:
         url = f"{self.base_url}/api/query/memory/save/"
         payload = {
             "name": name,
             "description": description,
             "content": content,
-            "memory_type": memory_type,
             "store": store,
         }
+        optional = {"memory_type": memory_type, "path": path, "kind": kind}
+        payload.update({k: v for k, v in optional.items() if v is not None})
         if datasource_id is not None:
             payload["datasource_id"] = datasource_id
         if expected_hash is not None:
@@ -440,12 +443,14 @@ class TernoDBIClient:
     def edit_memory(
         self,
         name: str,
-        old_string: str,
-        new_string: str,
-        expected_hash: str,
+        old_string: Optional[str] = None,
+        new_string: Optional[str] = None,
+        expected_hash: Optional[str] = None,
         store: str = "user",
         replace_all: bool = False,
         datasource_id: Optional[int] = None,
+        path: Optional[str] = None,
+        kind: Optional[str] = None,
     ) -> Dict:
         url = f"{self.base_url}/api/query/memory/{name}/edit/"
         payload = {
@@ -455,10 +460,54 @@ class TernoDBIClient:
             "store": store,
             "replace_all": replace_all,
         }
+        payload.update({k: v for k, v in {"path": path, "kind": kind}.items() if v is not None})
         if datasource_id is not None:
             payload["datasource_id"] = datasource_id
         response = self._http.post(url, json=payload, headers=self._get_headers())
         return self._handle_response(response)
+
+    def memory_tree(self, datasource_id: Optional[int] = None) -> str:
+        url = f"{self.base_url}/api/query/memory/tree/"
+        params = {"datasource_id": datasource_id} if datasource_id is not None else None
+        response = self._http.get(url, params=params, headers=self._get_headers())
+        return self._handle_response(response).get("tree", "")
+
+    def open_memory_node(self, path: str = "", datasource_id: Optional[int] = None) -> Dict:
+        url = f"{self.base_url}/api/query/memory/node/"
+        params = {"path": path}
+        if datasource_id is not None:
+            params["datasource_id"] = datasource_id
+        response = self._http.get(url, params=params, headers=self._get_headers())
+        return self._handle_response(response)
+
+    def _memory_node_write(self, op: str, payload: Dict) -> Dict:
+        url = f"{self.base_url}/api/query/memory/node/{op}/"
+        payload = {k: v for k, v in payload.items() if v is not None}
+        response = self._http.post(url, json=payload, headers=self._get_headers())
+        return self._handle_response(response)
+
+    def create_memory_node(self, path: str, description: str, summary: str = "",
+                           datasource_id: Optional[int] = None) -> Dict:
+        return self._memory_node_write("create", {
+            "path": path, "description": description, "summary": summary,
+            "datasource_id": datasource_id})
+
+    def edit_memory_node(self, path: str, expected_hash: Optional[str] = None,
+                         description: Optional[str] = None, summary: Optional[str] = None,
+                         datasource_id: Optional[int] = None) -> Dict:
+        return self._memory_node_write("edit", {
+            "path": path, "expected_hash": expected_hash, "description": description,
+            "summary": summary, "datasource_id": datasource_id})
+
+    def move_memory_node(self, path: str, new_parent_path: str = "",
+                         new_slug: Optional[str] = None,
+                         datasource_id: Optional[int] = None) -> Dict:
+        return self._memory_node_write("move", {
+            "path": path, "new_parent_path": new_parent_path, "new_slug": new_slug,
+            "datasource_id": datasource_id})
+
+    def delete_memory_node(self, path: str, datasource_id: Optional[int] = None) -> Dict:
+        return self._memory_node_write("delete", {"path": path, "datasource_id": datasource_id})
 
     def delete_memory(
         self,
