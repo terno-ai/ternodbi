@@ -10,7 +10,15 @@
 
 # Changelog
 
-## Unreleased
+## 1.0.40.3
+
+- `stream` with `max_rows` sets the query's own row limit (LIMIT, TOP or
+  FETCH FIRST, whichever is smaller) instead of wrapping the query in
+  `SELECT * FROM (...) LIMIT n`. Queries starting with WITH and queries with a
+  trailing `;` no longer fail when `max_rows` is set. Statements that are not
+  a single query are passed through unchanged and still rejected by the shield.
+
+## 1.0.40.2
 
 - Memories live in a tree per datasource (plus one global tree): the root
   holds an overview, then domains (`sales`) and sub-domains
