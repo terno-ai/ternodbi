@@ -18,7 +18,7 @@ from terno_dbi.services.query import (
     execute_streaming_query_framed,
     ARROW_STREAM_CONTENT_TYPE,
 )
-from terno_dbi.services.shield import prepare_mdb, generate_native_sql
+from terno_dbi.services.shield import prepare_mdb, generate_native_sql, apply_max_rows
 from terno_dbi.services.access import get_admin_config_object
 from terno_dbi.services.resolver import resolve_datasource
 from terno_dbi.decorators import require_service_auth
@@ -587,7 +587,7 @@ def stream_query(request, datasource_identifier=None):
 
         max_rows = body.get("max_rows")
         if max_rows is not None and isinstance(max_rows, int):
-            sql = f"SELECT * FROM ({sql}) AS __query_wrapper LIMIT {max_rows}"
+            sql = apply_max_rows(sql, max_rows, ds.dialect_name)
 
         mDb = prepare_mdb(ds, roles)
         logger.info("Stream query: datasource='%s'", ds.display_name)

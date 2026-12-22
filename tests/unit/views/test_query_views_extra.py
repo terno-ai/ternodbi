@@ -92,6 +92,36 @@ def test_stream_query_success_streams(mock_mdb, mock_gen, mock_stream, rf, data)
 
 
 @pytest.mark.django_db
+@patch("terno_dbi.core.query_service.views.execute_streaming_query")
+@patch("terno_dbi.core.query_service.views.generate_native_sql")
+@patch("terno_dbi.core.query_service.views.prepare_mdb")
+def test_stream_query_max_rows_keeps_cte_on_top(mock_mdb, mock_gen, mock_stream, rf, data):
+    mock_mdb.return_value = MagicMock()
+    mock_gen.return_value = {"status": "success", "native_sql": "SELECT 1"}
+    mock_stream.return_value = iter(['{"a":1}\n'])
+    sql = "WITH t AS (SELECT * FROM patients) SELECT COUNT(*) AS n FROM t;"
+    resp = qv.stream_query(_post(rf, {"sql": sql, "max_rows": 5}, data), data["ds"].id)
+    assert resp.status_code == 200
+    sent_sql = mock_gen.call_args[0][1]
+    assert sent_sql.startswith("WITH t AS")
+    assert sent_sql.endswith("LIMIT 5")
+    assert "__query_wrapper" not in sent_sql
+
+
+@pytest.mark.django_db
+@patch("terno_dbi.core.query_service.views.execute_streaming_query")
+@patch("terno_dbi.core.query_service.views.generate_native_sql")
+@patch("terno_dbi.core.query_service.views.prepare_mdb")
+def test_stream_query_without_max_rows_sends_sql_untouched(mock_mdb, mock_gen, mock_stream, rf, data):
+    mock_mdb.return_value = MagicMock()
+    mock_gen.return_value = {"status": "success", "native_sql": "SELECT 1"}
+    mock_stream.return_value = iter(['{"a":1}\n'])
+    sql = "SELECT * FROM patients;"
+    qv.stream_query(_post(rf, {"sql": sql}, data), data["ds"].id)
+    assert mock_gen.call_args[0][1] == sql
+
+
+@pytest.mark.django_db
 @patch("terno_dbi.core.query_service.views.generate_native_sql")
 @patch("terno_dbi.core.query_service.views.prepare_mdb")
 def test_stream_query_transform_error_is_400(mock_mdb, mock_gen, rf, data):

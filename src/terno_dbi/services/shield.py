@@ -1,4 +1,6 @@
 import logging
+import sqlglot
+from sqlglot import exp
 from django.core.cache import cache
 from sqlshield.shield import Session
 from sqlshield.models import MDatabase
@@ -62,6 +64,32 @@ def generate_native_sql(mDb, user_sql, dialect):
             'status': 'error',
             'error': str(e)
         }
+
+
+def _limit_value(limit_node):
+    if isinstance(limit_node, exp.Fetch):
+        count = limit_node.args.get("count")
+    else:
+        count = limit_node.args.get("expression")
+    if isinstance(count, exp.Literal) and count.is_int:
+        return int(count.name)
+    return None
+
+
+def apply_max_rows(sql, max_rows, dialect=None):
+    try:
+        statements = [s for s in sqlglot.parse(sql, dialect=dialect or None) if s is not None]
+    except Exception:
+        return sql
+    if len(statements) != 1 or not isinstance(statements[0], exp.Query):
+        return sql
+    tree = statements[0]
+    current = tree.args.get("limit")
+    if current is not None:
+        existing = _limit_value(current)
+        if existing is not None and existing <= max_rows:
+            return sql
+    return tree.limit(max_rows).sql(dialect=dialect or None)
 
 
 def _get_cache_version_key(datasource_id):
